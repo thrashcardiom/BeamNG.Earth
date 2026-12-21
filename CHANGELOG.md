@@ -2,6 +2,12 @@
 
 What changed in each release of BeamNG.Earth, newest first.
 
+## Unreleased
+
+### Added
+
+- New Zealand: farm fences (5 or 7 wires, drawn only: no collision) along the paddock fences and both sides of the country roads through farmland, and rows of tall trees along the shelter belts, from the LINZ Topo50 fence and shelter belt lines (Source: Land Information New Zealand (LINZ), CC BY 4.0). Needs a free LINZ Data Service key (https://data.linz.govt.nz/, account menu, API keys) in the LINZ_API_KEY environment variable or in linz_api_key.txt beside the BeamNG.Earth folder; without one nothing changes. Scrub land also has the bush floor now (not yet checked in game).
+
 ## 1.11.6 beta (2026-12-21)
 
 **TLDR: which file do I need?**
