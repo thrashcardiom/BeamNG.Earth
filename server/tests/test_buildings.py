@@ -359,6 +359,19 @@ class VerandahTest(unittest.TestCase):
         spec.verandah_walls = None
         self.assertLessEqual(board(spec.height).max(), spec.height - bld.CORNICE_DOWN_M)
 
+    def test_a_listed_shopping_streets_wall_stands_back_and_its_verandah_reaches_the_mapped_edge(self):
+        ring = rect(0, 8, 12, 10)                       # (south of it: the front, where the street is)
+        back = bld.nzoutlines.set_back(ring, (0.0, -1.0))
+        self.assertAlmostEqual(float(back[:, 1].min()), float(ring[:, 1].min()) + bld.nzoutlines.VERANDAH_M)
+        self.assertAlmostEqual(float(back[:, 1].max()), float(ring[:, 1].max()))
+        spec, _ = self.shop(30.0)                       # (far from the drawn road: none by the distance rule)
+        self.assertFalse(spec.verandah_walls)
+        bld.street_shop(spec, (0.0, -1.0), 1930)
+        walls = bld.verandah_walls(spec, bld.drawn_ring(spec), np.zeros((0, 2)), np.zeros((0, 2)), np.zeros(0),
+                                   np.zeros(0))
+        self.assertEqual([depth for _e, depth in walls], [bld.nzoutlines.VERANDAH_M])
+        self.assertTrue(spec.shop and spec.verandah and spec.signwritten)
+
     @staticmethod
     def wall_runs_back(spec, edge):
         ring = bld.drawn_ring(spec)

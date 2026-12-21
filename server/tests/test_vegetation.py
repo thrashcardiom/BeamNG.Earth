@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import geodesy  # noqa: E402
 import mapcells  # noqa: E402
+import nzoutlines  # noqa: E402
 import vegetation as veg  # noqa: E402
 
 LAT, LON = 39.29, -76.58
@@ -309,6 +310,20 @@ class LatitudeTest(unittest.TestCase):
         self.assertAlmostEqual(veg._merc_k(veg.MERC_REF_LAT), 1.0, places=9)
         self.assertAlmostEqual(veg._merc_k(69.0), 2.137, places=2)
         self.assertAlmostEqual(veg._merc_k(-69.0), veg._merc_k(69.0), places=12)
+
+
+class ShopfrontStripTest(unittest.TestCase):
+    def test_only_the_listed_shopping_streets_buildings_are_masked(self):
+        rec = next(iter(nzoutlines.FRONTS))
+        md = FakeMapData()
+        chm, b = md.cd.layers["canopy"], md.cd.layers["buildings"]
+        for records, any_ in (([rec], True), (["w1@1"], False)):
+            b.attrs["src_record"] = np.array(records * len(b.kind), object)
+            mask = np.zeros(chm.data.shape, bool)
+            veg._mask_polys(b, mask, chm, 1.0, select=veg._listed_fronts(b))
+            self.assertEqual(bool(mask.any()), any_, records)
+        b.attrs.pop("src_record")
+        self.assertIsNone(veg._listed_fronts(b))
 
 
 class RegionalTest(unittest.TestCase):
@@ -721,9 +736,9 @@ class CellKeyTest(unittest.TestCase):
             self.assertEqual(text, self.ISO1_IDENT)
             self.assertEqual(json.loads(text), dict(json.loads(self.BASE_446_IDENT), iso=1))
             self.assertEqual(v._folder(), self.ISO1_FOLDER)
-            self.assertEqual(v._path(KEY.x, KEY.y), os.path.join(self.tmp.name, "vegetation", "v35",
+            self.assertEqual(v._path(KEY.x, KEY.y), os.path.join(self.tmp.name, "vegetation", "v36",
                                                                  self.ISO1_FOLDER, str(KEY.x), f"{KEY.y}.npz"))
-            old = os.path.join(self.tmp.name, "vegetation", "v35", self.BASE_446_FOLDER, str(KEY.x), f"{KEY.y}.npz")
+            old = os.path.join(self.tmp.name, "vegetation", "v36", self.BASE_446_FOLDER, str(KEY.x), f"{KEY.y}.npz")
             built = []
 
             def build(x, y):

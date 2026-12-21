@@ -79,6 +79,7 @@ import maprasters
 import bnwt
 import cip
 import netfetch
+import nzoutlines
 import osmml
 import overture
 import pmtiles
@@ -2125,6 +2126,7 @@ class MapData:
                     f = mapgeom.drop_huge(f, BUILDING_MAX_M2)
                     # (OpenStreetMap over machine-learned outlines where OSM maps the cell's buildings: osmml.py)
                     f = osmml.apply(f, _key(key))
+                    f = nzoutlines.apply(f)         # (New Zealand outlines measured out of place)
                 if fallback or not osm_ok or (layer == "roads" and (revisit.thread_faults() != read_faults
                                                                     or revisit.thread_lidar_faults() != read_lidar
                                                                     or rd.until is not None)):

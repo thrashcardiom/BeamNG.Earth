@@ -41,11 +41,12 @@ import dnp
 import mapcells
 import pacer
 import revisit
+import nzoutlines
 import staging
 
 log = logging.getLogger("earthd.vegetation")
 
-VERSION = 35          #(the cached cells hold their groups: 14 for the regional rules of GitHub #110; 16: the roads'
+VERSION = 36          #(the cached cells hold their groups: 14 for the regional rules of GitHub #110; 16: the roads'
                       # drawn widths and sidewalks kept clear; 17: BC's lidar canopy heights, mapdata's canopy layer 2;
                       # 18: the rounded junction corners kept clear, roadcorners.py; 19: one tree per flat crown,
                       # thin_tops; 20: none on or beside a bridge deck, _mask_decks; 21: orchard rows, canopy trees
@@ -63,7 +64,7 @@ VERSION = 35          #(the cached cells hold their groups: 14 for the regional 
                       # 33: a bus station's drive lanes cleared at the map's width, not by which station tile this
                       # process built first, and the key holds germanroads.VERSION (its specs clear the trees), tq410;
                       # 34: New Zealand's own mix of trees and bushes, nz_groups; 35: NZ keeps a forest's leaf type,
-                      # _leaf_typed)
+                      # _leaf_typed; 36: no tree in front of the listed shops)
 TREE_MIN_M = 3.0
 # The canopy raster, the scatter grids and the crown radii are in Web Mercator units (EPSG:3857: a metre there is
 # cos(lat) metres on the ground) and were tuned by eye at mid latitudes. Past them the same pixel counts covered less
@@ -300,6 +301,9 @@ NZ_MIX = ((0.65, 0.12, 0.15, 0.08), (0.45, 0.35, 0.15, 0.05), (0.20, 0.60, 0.18,
           (0.05, 0.75, 0.20, 0.00))                     # the shares of NZ_TREES at each
 NZ_NORTH_SOUTH = (36.0, 45.5)
 NZ_TOWN_DECIDUOUS = (0.10, 0.35)    # built-up land's European trees, north and south
+# no canopy tree within NZ_FRONT_M of a building of nzoutlines.FRONTS (a shopping street's: its outline includes the
+# verandah over the footpath)
+NZ_FRONT_M = 3.0
 NZ_PALM_MAX_M = 300.0               # palms stand on ground under this
 
 
@@ -767,6 +771,8 @@ class Vegetation:
         push = np.zeros((3,) + h.shape, np.float32)
         push[2] = np.inf
         deck = np.zeros(h.shape, bool)      # bridge decks (+ DECK_CLEAR_M): no tree on, beside or moved off one
+        front = np.zeros(h.shape, bool)     # New Zealand: the listed shopping street's buildings (NZ_FRONT_M)
+        in_nz = _in_box((cd.bounds[1] + cd.bounds[3]) / 2, (cd.bounds[0] + cd.bounds[2]) / 2, NZ_BOX)
         lon0_, lat0_, lon1_, lat1_ = cd.bounds
         near_water = np.zeros(h.shape, bool) if _in_box((lat0_ + lat1_) / 2, (lon0_ + lon1_) / 2, RIPARIAN_BOX) \
             else None                       # (within RIPARIAN_M of a river, lake or shore: riverside poplars)
@@ -788,6 +794,8 @@ class Vegetation:
                     continue
                 _mask_polys(c2.layers.get("buildings"), blocked, chm, 1.0)
                 _mask_polys(c2.layers.get("water"), blocked, chm, 0.0, kind=3)
+                if in_nz:
+                    _mask_polys(c2.layers.get("buildings"), front, chm, 1.0, select=_listed_fronts(c2.layers.get("buildings")))
                 _mask_roads(c2.layers.get("roads"), road, chm, specs=self._specs, walks=True)
                 _mask_roads(c2.layers.get("roads"), curb, chm, push, clear=TREE_PIT_M, specs=self._specs)
                 _mask_decks(c2.layers.get("roads"), deck, chm, self._specs)
@@ -848,6 +856,10 @@ class Vegetation:
         gy0 = np.floor((20037508.342789244 - my[jj]) / chm.dy).astype(np.int64)
         tie = (_hash01(gx0, gy0, 29) * 1e-3).astype(np.float32)
         jj, ii = _thin(jj, ii, hs[jj, ii] + tie, chm.dx, k)
+        if in_nz and front.any():       # (the shopfronts' strip: NZ_FRONT_M)
+            px = max(1, int(round(NZ_FRONT_M / (chm.dx * float(dnp.cos(np.radians((cd.bounds[1] + cd.bounds[3]) / 2)))))))
+            keep = ~(_shift_max(front.astype(np.float32), px) > 0)[jj, ii]
+            jj, ii = jj[keep], ii[keep]
         th = hs[jj, ii]
         tlon, tlat = _to4326(mx[ii], my[jj])
         is_tree = th >= TREE_MIN_M
@@ -2172,6 +2184,15 @@ def _mask_decks(f, mask, chm, specs):
     if segs:
         fast._ef.road_corridors(mask, None, np.ascontiguousarray(np.concatenate(segs), np.float64),
                                 np.ascontiguousarray(np.concatenate(hws), np.float64))
+
+
+def _listed_fronts(f):
+    """A bool per feature of buildings f: one of nzoutlines.FRONTS' (None when it has none)."""
+    records = None if f is None else f.attrs.get("src_record")
+    if records is None:
+        return None
+    listed = np.array([r in nzoutlines.FRONTS for r in records.tolist()], bool)
+    return listed if listed.any() else np.zeros(len(listed), bool)
 
 
 def _mask_near(f, mask, chm, dist_m):

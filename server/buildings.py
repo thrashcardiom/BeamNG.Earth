@@ -26,6 +26,7 @@ import landmarks
 import mapgeom
 import osmml
 import nycmassing
+import nzoutlines
 import osmcolours
 import osmyears
 import ships
@@ -884,7 +885,7 @@ class Spec:
     """What is built for one footprint (decided by plan())."""
     __slots__ = ("ring", "floors", "floor_h", "height", "roof", "roof_mat", "facade", "band", "shop", "plain", "min_h", "wall", "door", "windows", "front", "steeple", "stoop",
                  "sign", "porch", "cls", "seed", "deck", "pitch", "portal", "gring", "ship", "fr_house", "across", "hi",
-                 "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml", "eave", "pp", "verandah", "verandah_walls", "shopfront", "signwritten", "names")
+                 "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml", "eave", "pp", "verandah", "verandah_walls", "shopfront", "signwritten", "names", "nz_front")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -2012,6 +2013,8 @@ def verandah_walls(spec, ring, a_, d_, l2, half):
     """((edge, depth m), ...) of ring (the drawn walls, in the lines' frame) that take spec's verandah, or None: the
     walls on a street (spec.street) by the footpath of a town street (segments a_ (n, 2), d_ (n, 2), their squared
     lengths l2 and half widths half)."""
+    if spec.verandah and spec.shop and spec.nz_front is not None:    # (a listed street's: out to the mapped edge)
+        return tuple((i, nzoutlines.VERANDAH_M) for i in front_walls(ring, spec.nz_front)) or None
     if not (spec.verandah and spec.shop and not spec.plain and spec.street and len(a_)):
         return None
     out_walls = []
@@ -2032,6 +2035,39 @@ def verandah_walls(spec, ring, a_, d_, l2, half):
         if gap <= VERANDAH_SETBACK_M and depth >= VERANDAH_MIN_DEPTH_M:
             out_walls.append((int(i), round(float(depth), 2)))
     return tuple(out_walls) or None
+
+
+def _take_shopfront(spec):
+    """spec (with a spec.shopfront, plan()) made the shop it describes."""
+    spec.facade, spec.band, spec.roof_mat, spec.height = spec.shopfront
+    spec.shop, spec.roof, spec.wall, spec.porch, spec.plain = True, "flat", None, False, False
+    spec.hf, spec.skel, spec.skel_cap, spec.eave, spec.stoop = False, False, None, None, None
+    spec.shopfront = None
+
+
+def street_shop(spec, front, year):
+    """A building listed as a shopping street's (nzoutlines.FRONTS, front: toward the street): a shop with a verandah,
+    however far from the drawn road."""
+    if spec.shopfront:
+        _take_shopfront(spec)
+    spec.shop, spec.plain, spec.wall, spec.porch = True, False, None, False
+    spec.verandah = spec.verandah or verandah_kind(era(year), spec.seed)
+    spec.signwritten, spec.nz_front = True, front
+
+
+def front_walls(ring, front):
+    """The edges of ring (the drawn walls) along its front, toward front."""
+    ring = np.asarray(ring, np.float64)
+    along = ring[:, 0] * front[0] + ring[:, 1] * front[1]
+    edges = []
+    for i in range(len(ring)):
+        j = (i + 1) % len(ring)
+        d = ring[j] - ring[i]
+        length = math.hypot(*d)
+        if length >= 2.0 and (d[1] * front[0] - d[0] * front[1]) / length > 0.85 \
+                and along.max() - (along[i] + along[j]) / 2 <= 0.6:
+            edges.append(i)
+    return edges
 
 
 def open_shopfronts(items, lines, x0, y0):
@@ -2064,10 +2100,7 @@ def open_shopfronts(items, lines, x0, y0):
         gap = np.asarray(dist) - half[np.asarray(k, np.int64)]
         if not (faces & (gap <= SHOPFRONT_SETBACK_M)).any():
             continue
-        spec.facade, spec.band, spec.roof_mat, spec.height = spec.shopfront
-        spec.shop, spec.roof, spec.wall, spec.porch, spec.plain = True, "flat", None, False, False
-        spec.hf, spec.skel, spec.skel_cap, spec.eave, spec.stoop = False, False, None, None, None
-        spec.shopfront = None
+        _take_shopfront(spec)
 
 
 def verandah_rings(items, x0, y0):
@@ -6146,6 +6179,11 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                 continue
             if rails_xy and on_rail_bed(ring, rails_xy):        # (a building on a railway's bed: BNE_RAIL_XING)
                 continue
+            # (a shopping street's building whose outline includes its verandah: its wall stands back under it)
+            front = nzoutlines.FRONTS.get(str(a["src_record"][i])) if a.get("src_record") is not None else None
+            if front is not None:
+                ring = nzoutlines.set_back(ring, front)
+                at = dict(at, _nz_front=front)
             is_ml = "src_dataset" in a and str(a["src_dataset"][i]) != "OpenStreetMap"
             if is_ml and _ml_false(ring, bridges_xy, water_xy, ml_roads_xy if ml_roads_xy is not None else roads_xy):
                 continue
@@ -6157,7 +6195,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                 continue                # a mapped site, not a building (SITE_M2)
             flat = str(at.get("roof_shape") or "flat").lower() == "flat"
             pieces, drop = ([ring], 0.0) if is_ml or mh > 0.5 or not flat or str(at.get("class") or "") in \
-                BRIDGE_CLASSES else ground_pieces(frame, ring, x0, y0, elev)
+                BRIDGE_CLASSES or front is not None else ground_pieces(frame, ring, x0, y0, elev)
             if len(pieces) > 1:         # the pieces whose centre is this tile's (each piece in one tile)
                 pc_ = np.array([r_.mean(0) for r_ in pieces]) + [x0, y0]     # (clean rings: no closing point)
                 mine = (pc_[:, 0] >= x0) & (pc_[:, 0] < x1) & (pc_[:, 1] >= y0) & (pc_[:, 1] < y1) if own is None \
@@ -6371,6 +6409,8 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                       _fr_residential=bool(house_res[k]) if house_res is not None else False)
         spec = plan(ring, at, int(sh) if look is None else 0, clat, clon, look, town, dense, west_town, alpine, cover)
         spec.min_h = mh
+        if at.get("_nz_front") is not None:
+            street_shop(spec, at["_nz_front"], at.get("_year"))
         # (a building drawn from its parts (the map's, New York's 3-D model's): its tank on its topmost part, the
         # building's storeys from its whole height; without, the setbacks took New York's tanks away)
         top_b = at.get("building_height")
@@ -6820,6 +6860,12 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None):
         for spec, _, _ in items:
             if (spec.min_h or 0.0) <= 0.5:
                 spec.verandah_walls = verandah_walls(spec, drawn_ring(spec) + np.array([x0, y0]), ta, td, tl2, half)
+                if spec.nz_front is not None and spec.verandah_walls:      # (its shopfront and sign face its street)
+                    ring = drawn_ring(spec)
+                    fronts = [e for e, _depth in spec.verandah_walls]
+                    spec.street = tuple(sorted(set(spec.street or ()) | set(fronts)))
+                    if spec.roof == "flat":
+                        spec.sign = max(fronts, key=lambda e: math.hypot(*(ring[(e + 1) % len(ring)] - ring[e])))
     return rows
 
 

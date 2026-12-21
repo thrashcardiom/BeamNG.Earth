@@ -8,6 +8,10 @@ What changed in each release of BeamNG.Earth, newest first.
 
 - New Zealand: shops on town streets now have verandahs over the footpath, some on painted posts, each shop's colours and logo on the front board and on a sign hanging beneath, with the business's name where the map lists one; shops without a verandah have the same painted on their wall boards (not yet checked in game).
 
+### Changed
+
+- New Zealand: many of Waipukurau's town-centre buildings were drawn about 4 m out and now stand where they are (measured from LINZ aerial photos, CC BY 4.0); the shops on Ruataniwha Street stand back under their verandahs (not yet checked in game).
+
 ## 1.11.6 beta (2026-12-21)
 
 **TLDR: which file do I need?**
