@@ -85,6 +85,25 @@ class SafetyTest(unittest.TestCase):
         self.assertTrue(fake.open.call_args[0][0].startswith("https://data.linz.govt.nz/services;key="))
 
 
+class ShapeTest(LinzTest):
+    POLY = {"features": [
+        {"geometry": {"type": "Polygon", "coordinates": [[[176.570, -40.012], [176.571, -40.012], [176.571, -40.011],
+                                                        [176.570, -40.011], [176.570, -40.012]]]}},
+        {"geometry": {"type": "Point", "coordinates": [176.5702, -40.0115]}}]}
+
+    def test_polygons_give_their_outer_ring_and_points_one_row(self):
+        got = linz._lines(self.POLY)
+        self.assertEqual([len(g) for g in got], [5, 1])
+
+    def test_points_in_a_polygon_and_near_a_point(self):
+        bounds = (176.5695, -40.0125, 176.5715, -40.0105)
+        lon, lat = np.array([176.57025, 176.5720]), np.array([-40.0115, -40.0115])
+        with mock.patch.object(nzfarm, "ON", True), mock.patch.object(linz, "_request", lambda *a: self.POLY):
+            self.assertEqual(nzfarm.in_polygons(self.tmp.name, "swamp", bounds, lon, lat).tolist(), [True, False])
+            near = nzfarm.near_points(self.tmp.name, "swamp_points", bounds, lon, lat, 14.0)
+        self.assertEqual(near.tolist(), [True, False])
+
+
 class CreditTest(LinzTest):
     def test_linz_is_credited_where_its_data_is_on_disk_only(self):
         bounds = (176.5695, -40.0125, 176.5715, -40.0095)
@@ -165,6 +184,33 @@ class BeltTest(unittest.TestCase):
         self.assertGreater(len(a), 15)                  # (85 m of belt, a tree each 4 m)
         self.assertTrue(((a[:, 2] >= nzfarm.BELT_H[0]) & (a[:, 2] <= nzfarm.BELT_H[1])).all())
         self.assertTrue((half[:, 0] < 176.5705).all() and 0 < len(half) < len(a))
+
+
+class PlantShapesTest(unittest.TestCase):
+    """tools/build_nz_plants.py's shapes, the materials they name and the heights trees.lua lists for them."""
+    ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    SHAPES = os.path.join(ROOT, "mod", "beamng_earth", "levels", "beamng_earth", "art", "shapes", "beamngEarth", "nz_plants")
+
+    def test_each_shape_is_whole_and_its_materials_and_catalogue_height_agree(self):
+        import re
+        with open(os.path.join(self.SHAPES, "main.materials.json")) as f:
+            materials = json.load(f)
+        with open(os.path.join(self.ROOT, "mod", "beamng_earth", "lua", "ge", "extensions", "beamngEarth", "trees.lua")) as f:
+            lua = f.read()
+        names = sorted(n[:-4] for n in os.listdir(self.SHAPES) if n.endswith(".dae"))
+        self.assertEqual(len(names), 13)
+        for name in names:
+            with open(os.path.join(self.SHAPES, name + ".dae")) as f:
+                text = f.read()
+            pos = np.array(re.search(r'-g-p-a" count="\d+">([^<]+)<', text).group(1).split(), float).reshape(-1, 3)
+            tris = np.array(" ".join(re.findall(r"<p>([^<]+)</p>", text)).split(), int)
+            self.assertLess(int(tris.max()), len(pos), name)
+            self.assertEqual(len(tris) % 3, 0, name)
+            for m in re.findall(r'material="([^"]+)-mat"', text):
+                self.assertTrue(materials[m]["doubleSided"], m)
+            want = float(re.search(r"'%s', ([0-9.]+) \}" % name, lua).group(1))
+            self.assertAlmostEqual(float(pos[:, 2].max()), want, delta=0.011, msg=name)
+            self.assertLess(len(tris) // 3, 140, name + ": a clump the forest draws by the thousand")
 
 
 if __name__ == "__main__":

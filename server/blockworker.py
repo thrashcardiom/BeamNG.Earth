@@ -1173,6 +1173,7 @@ def _build(aid, lat, lon, hm_zoom, q, cx, cy, size, out_dir, name, ter_name=None
             land = _s.surface.natural_land(keep["lat"], keep["lon"])   # (mapped rock, sand, ice ...: natural.py)
             if land:
                 idx = surfacemod.paint_natural(idx, keep["lat"], keep["lon"], land)
+        idx = surfacemod.paint_linz(idx, keep["lat"], keep["lon"], getattr(_s.surface, "md", None))   # (NZ: LINZ's dunes, swamps)
         lots = _s.surface.lots(keep["lat"], keep["lon"]) if hasattr(_s.surface, "lots") else None
         if lots:                        # farmland under the carriageways (a field does not cover the asphalt)
             idx = surfacemod.paint_fields(idx, keep["lat"], keep["lon"], lots)

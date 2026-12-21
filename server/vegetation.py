@@ -46,7 +46,7 @@ import staging
 
 log = logging.getLogger("earthd.vegetation")
 
-VERSION = 36          #(the cached cells hold their groups: 14 for the regional rules of GitHub #110; 16: the roads'
+VERSION = 37          #(the cached cells hold their groups: 14 for the regional rules of GitHub #110; 16: the roads'
                       # drawn widths and sidewalks kept clear; 17: BC's lidar canopy heights, mapdata's canopy layer 2;
                       # 18: the rounded junction corners kept clear, roadcorners.py; 19: one tree per flat crown,
                       # thin_tops; 20: none on or beside a bridge deck, _mask_decks; 21: orchard rows, canopy trees
@@ -64,7 +64,8 @@ VERSION = 36          #(the cached cells hold their groups: 14 for the regional 
                       # 33: a bus station's drive lanes cleared at the map's width, not by which station tile this
                       # process built first, and the key holds germanroads.VERSION (its specs clear the trees), tq410;
                       # 34: New Zealand's own mix of trees and bushes, nz_groups; 35: NZ keeps a forest's leaf type,
-                      # _leaf_typed; 36: New Zealand's shelter belts from LINZ, nzfarm.belt_items)
+                      # _leaf_typed; 36: New Zealand's shelter belts from LINZ, nzfarm.belt_items; 37: its tussock, flax,
+                      # raupo, sedge and marram, nz_plants)
 TREE_MIN_M = 3.0
 # The canopy raster, the scatter grids and the crown radii are in Web Mercator units (EPSG:3857: a metre there is
 # cos(lat) metres on the ground) and were tuned by eye at mid latitudes. Past them the same pixel counts covered less
@@ -79,7 +80,7 @@ GROUPS = ("deciduous", "conifer", "shrub", "rock", "pine_west", "palm", "juniper
           "oak_west", "tropical", "mediterranean", "conifer_clump", "deciduous_clump", "oak_west_clump",
           "mediterranean_clump", "vine", "straw_n", "straw_s", "silage_n", "silage_s", "eucalyptus",
           "eucalyptus_clump", "poplar", "creosote", "vine_row", "nz_broadleaf", "nz_evergreen", "nz_pine", "nz_palm",
-          "nz_shrub_north", "nz_shrub_south", "nz_broadleaf_clump")
+          "nz_shrub_north", "nz_shrub_south", "nz_broadleaf_clump", "nz_tussock", "nz_flax", "nz_rush", "nz_marram")
 # the mapped natural features' groups (natural.py, BNE_NATURAL_*: in the tiles' group lists only while a switch is on,
 # groups_list): species of mapped trees, the rock faces along mapped cliffs, the bare winter broadleaves
 BASE_GROUPS = GROUPS
@@ -92,7 +93,7 @@ GROUPS = BASE_GROUPS + NATURAL_GROUPS
  G_OAK_WEST, G_TROPICAL, G_MEDITERRANEAN, G_CONIFER_CLUMP, G_DECIDUOUS_CLUMP, G_OAK_WEST_CLUMP,
  G_MEDITERRANEAN_CLUMP, G_VINE, G_STRAW_N, G_STRAW_S, G_SILAGE_N, G_SILAGE_S, G_EUCALYPTUS, G_EUCALYPTUS_CLUMP,
  G_POPLAR, G_CREOSOTE, G_VINE_ROW, G_NZ_BROADLEAF, G_NZ_EVERGREEN, G_NZ_PINE, G_NZ_PALM, G_NZ_SHRUB_NORTH,
- G_NZ_SHRUB_SOUTH, G_NZ_BROADLEAF_CLUMP) = range(33)
+ G_NZ_SHRUB_SOUTH, G_NZ_BROADLEAF_CLUMP, G_NZ_TUSSOCK, G_NZ_FLAX, G_NZ_RUSH, G_NZ_MARRAM) = range(37)
 # Far clumps (GitHub #1074, "trees cost too much"; the asset survey 2026-11-10): a forest's canopy trees gathered on a
 # world-fixed grid of about CLUMP_CELL_M squares (a whole number of them a geotile: none straddles two); a square with
 # CLUMP_MIN of them gets one item of a stock clump shape (trees.lua's *_clump groups: East Coast USA's
@@ -301,6 +302,16 @@ NZ_MIX = ((0.65, 0.12, 0.15, 0.08), (0.45, 0.35, 0.15, 0.05), (0.20, 0.60, 0.18,
           (0.05, 0.75, 0.20, 0.00))                     # the shares of NZ_TREES at each
 NZ_NORTH_SOUTH = (36.0, 45.5)
 NZ_TOWN_DECIDUOUS = (0.10, 0.35)    # built-up land's European trees, north and south
+# tussock, flax and raupo (nz_plants: the mod's own shapes, tools/build_nz_plants.py)
+NZ_PLANT_CELL_M = 4.0               # their hashed grid: one candidate a cell
+NZ_TUSSOCK_P = 0.062                 # the share of cells of high grassland that hold a tussock
+NZ_TUSSOCK_ALT = ((37.0, 1300.0), (39.0, 1150.0), (41.0, 950.0), (44.0, 700.0), (47.0, 600.0))   # (degrees south, m):
+                                    # the altitude from which WorldCover's grass and moss are tussock grassland
+NZ_RUSH_P, NZ_WET_FLAX_P = 0.62, 0.09       # a wetland's cells: raupo and rushes, a few flax
+NZ_MARRAM_P = 0.5                  # the share of a LINZ sand polygon's cells (beyond the shore's bank) that hold marram
+NZ_DUNE_MIN_M = 3.0                 # marram stands on ground this far over the sea (the foredune and up: not the flat beach)
+NZ_SWAMP_POINT_M = 14.0             # a LINZ swamp point's marsh: rushes within this
+NZ_BANK_FLAX_P, NZ_BANK_M = 0.045, 12.0      # flax on a river or lake's bank, within this many metres of the water
 NZ_PALM_MAX_M = 300.0               # palms stand on ground under this
 
 
@@ -768,6 +779,7 @@ class Vegetation:
         push = np.zeros((3,) + h.shape, np.float32)
         push[2] = np.inf
         deck = np.zeros(h.shape, bool)      # bridge decks (+ DECK_CLEAR_M): no tree on, beside or moved off one
+        banks = np.zeros(h.shape, bool)     # ... and the banks of its rivers and lakes (flax)
         in_nz = _in_box((cd.bounds[1] + cd.bounds[3]) / 2, (cd.bounds[0] + cd.bounds[2]) / 2, NZ_BOX)
         lon0_, lat0_, lon1_, lat1_ = cd.bounds
         near_water = np.zeros(h.shape, bool) if _in_box((lat0_ + lat1_) / 2, (lon0_ + lon1_) / 2, RIPARIAN_BOX) \
@@ -799,6 +811,8 @@ class Vegetation:
                     clump_roads.append(got)
                 if near_water is not None:
                     _mask_near(c2.layers.get("water"), near_water, chm, RIPARIAN_M)
+                if in_nz:
+                    _mask_near(c2.layers.get("water"), banks, chm, NZ_BANK_M)
                 road_cells.append(c2.layers.get("roads"))
                 if natural.VEG_ON and (natural.TREES or (dx, dy) == (0, 0)):
                     lands[(dx, dy)] = self._land(kk)
@@ -954,6 +968,10 @@ class Vegetation:
                                      tree, blocked | road, chm)
             if belts is not None:
                 extra.append(belts)
+        if in_nz:                      # (tussock on the high grassland, rushes and flax in the wetlands and on the banks)
+            plants = self._nz_plants(cd, lc, blocked | road, chm, hs, banks)
+            if plants is not None:
+                extra.append(plants)
         if mapped is not None:
             extra.append(self._mapped_items(mapped, lc, leaf, chm, near_water, (lat0 + lat1) / 2))
         if natural.CLIFFS and own_land is not None:
@@ -974,6 +992,75 @@ class Vegetation:
             _sourced(bales, S.S_PRIOR)
             extra = [p if p.source is not None else _sourced(p, S.S_MAPPED) for p in extra]
         return _concat_all([tree, scatter, edge, planted, hedges, rows, bales] + extra)
+
+    def _nz_plants(self, cd, lc, off, chm, hs, banks):
+        """Items (None: none) of New Zealand's tussock, flax and raupo in the cell cd on its hashed NZ_PLANT_CELL_M grid:
+        raupo, rushes and a few flax over WorldCover's wetland; flax on the banks (the pixels within NZ_BANK_M of water)
+        over grass, shrub and wetland; tussock over grass and moss from NZ_TUSSOCK_ALT's altitude up (the DEM's: none
+        without one). Not where off is set (roads, buildings, water) nor under a canopy."""
+        if lc is None:
+            return None
+        lon0, lat0, lon1, lat1 = cd.bounds
+        if not _near_nz((lat0 + lat1) / 2, (lon0 + lon1) / 2):
+            return None
+        ex0, ey0 = _to3857(lon0, lat0)
+        ex1, ey1 = _to3857(lon1, lat1)
+        s = NZ_PLANT_CELL_M * _merc_k((lat0 + lat1) / 2)
+        GI, GJ = np.meshgrid(np.arange(math.floor(ex0 / s), math.ceil(ex1 / s)), np.arange(math.floor(ey0 / s), math.ceil(ey1 / s)))
+        GI, GJ = GI.ravel(), GJ.ravel()
+        px, py = (GI + _hash01(GI, GJ, 51)) * s, (GJ + _hash01(GI, GJ, 52)) * s
+        keep = (px >= ex0) & (px < ex1) & (py >= ey0) & (py < ey1)
+        px, py, GI, GJ = px[keep], py[keep], GI[keep], GJ[keep]
+        lon, lat = _to4326(px, py)
+        cls = lc.sample(lon, lat)
+        u = _hash01(GI, GJ, 53)
+        c_ = np.floor((px - chm.x0) / chm.dx).astype(np.int64)
+        r_ = np.floor((chm.y0 - py) / chm.dy).astype(np.int64)
+        ok = (c_ >= 0) & (c_ < hs.shape[1]) & (r_ >= 0) & (r_ < hs.shape[0])
+        free = np.zeros(len(px), bool)
+        free[ok] = ~off[r_[ok], c_[ok]] & (hs[r_[ok], c_[ok]] < BUSH_MIN_M)
+        bank = np.zeros(len(px), bool)
+        bank[ok] = banks[r_[ok], c_[ok]]
+        wet = cls == WC["wetland"]
+        dune = np.zeros(len(px), bool)
+        if nzfarm.ON:                  # (LINZ's swamps join WorldCover's wetland; its sand polygons are the dunes)
+            cache, bounds = getattr(self.md, "cache_dir", None), (lon0, lat0, lon1, lat1)
+            wet = wet | nzfarm.in_polygons(cache, "swamp", bounds, lon, lat) \
+                | nzfarm.near_points(cache, "swamp_points", bounds, lon, lat, NZ_SWAMP_POINT_M)
+            dune = nzfarm.in_polygons(cache, "sand", bounds, lon, lat)
+        group = np.zeros(len(px), np.uint8)
+        pick = np.zeros(len(px), bool)
+        for sel, g in ((free & wet & (u < NZ_RUSH_P), G_NZ_RUSH),
+                       (free & wet & (u >= NZ_RUSH_P) & (u < NZ_RUSH_P + NZ_WET_FLAX_P), G_NZ_FLAX),
+                       (free & bank & ~wet & np.isin(cls, (WC["grass"], WC["shrub"]))
+                        & (_hash01(GI, GJ, 54) < NZ_BANK_FLAX_P), G_NZ_FLAX)):
+            group[sel & ~pick] = g
+            pick |= sel
+        marram = free & ~pick & dune & ~bank & ~wet & (_hash01(GI, GJ, 59) < NZ_MARRAM_P)
+        idx = np.flatnonzero(marram)
+        if len(idx) and self.dem is not None:          # (the dunes, not the flat beach under them: the DEM's height)
+            z = self._heights(lat[idx], lon[idx])
+            marram[idx] = False if z is None else z >= NZ_DUNE_MIN_M
+        group[marram] = G_NZ_MARRAM
+        pick |= marram
+        tuss = free & ~pick & np.isin(cls, (WC["grass"], WC["moss"])) & (u < NZ_TUSSOCK_P)
+        idx = np.flatnonzero(tuss)
+        if len(idx):
+            z = self._heights(lat[idx], lon[idx]) if self.dem is not None else None
+            tuss[idx] = False if z is None else z >= dnp.interp(np.abs(lat[idx]), [a for a, _m in NZ_TUSSOCK_ALT],
+                                                               [m for _a, m in NZ_TUSSOCK_ALT])
+            group[tuss] = G_NZ_TUSSOCK
+            pick |= tuss
+        if not pick.any():
+            return None
+        v = _hash01(GI[pick], GJ[pick], 55)
+        g = group[pick]
+        size = np.where(g == G_NZ_TUSSOCK, 0.3 + 0.55 * v, np.where(g == G_NZ_FLAX, 0.8 + 1.4 * v,
+                                                                    np.where(g == G_NZ_MARRAM, 0.6 + 0.9 * v, 0.4 + 2.0 * v)))
+        return Items(lon[pick], lat[pick], size.astype(np.float32), (size * 0.5).astype(np.float32),
+                     np.full(int(pick.sum()), KIND_BUSH, np.uint8), g, _hash01(GI[pick], GJ[pick], 56).astype(np.float32),
+                     (_hash01(GI[pick], GJ[pick], 57) * 360.0).astype(np.float32),
+                     (0.9 + 0.2 * _hash01(GI[pick], GJ[pick], 58)).astype(np.float32))
 
     def _belt_trees(self, belts, tree, off, chm):
         """Items for nzfarm.belt_items' rows (None: none), those off roads, buildings and water (the mask off) and not
@@ -2579,7 +2666,7 @@ def groups_list():
     return list(GROUPS if natural.VEG_ON else BASE_GROUPS)
 
 
-NZ_IDS = tuple(range(G_NZ_BROADLEAF, G_NZ_BROADLEAF_CLUMP + 1))     # New Zealand's groups (nz_groups, CLUMP_OF)
+NZ_IDS = tuple(range(G_NZ_BROADLEAF, G_NZ_MARRAM + 1))     # New Zealand's groups (nz_groups, CLUMP_OF)
 NZ_SPARSE = 1       # a tile header's "nzp": its NZ group names only where it has an item of one (write_tile, trees.lua)
 
 

@@ -7,6 +7,7 @@ What changed in each release of BeamNG.Earth, newest first.
 ### Added
 
 - New Zealand: farm fences (5 or 7 wires, drawn only: no collision) along the paddock fences and both sides of the country roads through farmland, and rows of tall trees along the shelter belts, from the LINZ Topo50 fence and shelter belt lines (Source: Land Information New Zealand (LINZ), CC BY 4.0). Needs a free LINZ Data Service key (https://data.linz.govt.nz/, account menu, API keys) in the LINZ_API_KEY environment variable or in linz_api_key.txt beside the BeamNG.Earth folder; without one nothing changes. Scrub land also has the bush floor now (not yet checked in game).
+- New Zealand: tussock on the high grassland (from about 600 m in the south to 1300 m in the north), raupo, rushes and low sedge with a little flax over the wetlands (those WorldCover finds and LINZ's swamp polygons and points), marram grass on LINZ's sand polygons (the dunes, not the shore's own strip), and flax on river and lake banks, the sand polygons painted as sand and the swamps as green marsh with muddy pools (WorldCover's wetlands too), as shapes of the mod's own (tools/build_nz_plants.py); each is drawn only within 150 to 250 m (not yet checked in game).
 
 ## 1.11.6 beta (2026-12-21)
 

@@ -5352,6 +5352,7 @@ class Server:
                 land = self.surface.natural_land(keep["lat"], keep["lon"])     # (mapped rock, sand ...: natural.py)
                 if land:
                     idx = surfacemod.paint_natural(idx, keep["lat"], keep["lon"], land)
+            idx = surfacemod.paint_linz(idx, keep["lat"], keep["lon"], getattr(self.surface, "md", None))   # (NZ: LINZ's dunes, swamps)
             lots = (self.surface.lots(keep["lat"], keep["lon"]) if hasattr(self.surface, "lots") else None)
             if lots:                    # farmland under the carriageways (a field does not cover the asphalt)
                 idx = surfacemod.paint_fields(idx, keep["lat"], keep["lon"], lots)

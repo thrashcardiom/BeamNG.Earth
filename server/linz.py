@@ -3,7 +3,7 @@ Commons Attribution 4.0 International: "Source: Land Information New Zealand (LI
 
 OpenStreetMap maps a few dozen farm fences and tree rows where LINZ has thousands (Waipukurau, a 12 km square: 2171
 fence lines and 174 shelter belts against 39 and 9), so the farm fences and shelter belts of nzfarm.py come from
-here. The layers need a free LINZ Data Service key (https://data.linz.govt.nz/ , account menu, API keys): the
+here, with the Topo50 swamps (polygons and points) and sand polygons the wetlands' and dunes' plants stand on. The layers need a free LINZ Data Service key (https://data.linz.govt.nz/ , account menu, API keys): the
 environment's LINZ_API_KEY, else the first of KEY_FILES that exists. Without one nothing is read and the world is as
 it was (ON is False, and MapData.versions() carries no "linz" entry).
 
@@ -32,7 +32,8 @@ import revisit
 log = logging.getLogger("earthd.linz")
 
 VERSION = 1
-LAYERS = {"fences": 50268, "belts": 50341}         # NZ Fence Centrelines, NZ Shelter Belt Centrelines (Topo, 1:50k)
+LAYERS = {"fences": 50268, "belts": 50341,           # NZ Fence Centrelines, NZ Shelter Belt Centrelines (Topo, 1:50k)
+          "swamp": 50359, "swamp_points": 50358, "sand": 50335}      # ... Swamp Polygons, Swamp Points, Sand Polygons
 NZ_BOX = (-47.6, 166.0, -34.0, 179.0)               # south, west, north, east (surface.NZ_BOX)
 BLOCK_DEG = 0.05
 RETRY_S = 60.0
@@ -96,15 +97,25 @@ def _request(layer_id, south, west, north, east):
 
 
 def _lines(doc):
-    """[[(lon, lat), ...], ...] of a GeoJSON document's lines."""
+    """[[(lon, lat), ...], ...] of a GeoJSON document's shapes: a line's points, a polygon's outer ring (each of a
+    multi-polygon's), a point as a one-point list."""
     out = []
     for ft in doc.get("features") or ():
         g = ft.get("geometry") or {}
-        if g.get("type") == "LineString":
-            out.append(g["coordinates"])
-        elif g.get("type") == "MultiLineString":
-            out.extend(g["coordinates"])
-    return [[(round(float(x), 6), round(float(y), 6)) for x, y, *_ in ln] for ln in out if len(ln) >= 2]
+        kind, c = g.get("type"), g.get("coordinates")
+        if kind == "LineString":
+            out.append(c)
+        elif kind == "MultiLineString":
+            out.extend(c)
+        elif kind == "Polygon":
+            out.append(c[0])
+        elif kind == "MultiPolygon":
+            out.extend(p[0] for p in c)
+        elif kind == "Point":
+            out.append([c])
+        elif kind == "MultiPoint":
+            out.extend([p] for p in c)
+    return [[(round(float(x), 6), round(float(y), 6)) for x, y, *_ in ln] for ln in out if len(ln) >= 1]
 
 
 def _block(cache_dir, layer, ix, iy):
@@ -173,8 +184,8 @@ def credited(cache_dir, bounds):
 
 
 def lines(cache_dir, layer, south, west, north, east):
-    """The lines of LINZ layer ("fences" or "belts") that reach the box (degrees) as [(n, 2) float64 (lon, lat)], from
-    the cache or the service. [] without a key, outside New Zealand or without a cache folder; a block that could not
+    """The shapes of LINZ layer (LAYERS: lines, a polygon's outer ring, a point as one row) that reach the box (degrees)
+    as [(n, 2) float64 (lon, lat)], from the cache or the service. [] without a key, outside New Zealand or without a cache folder; a block that could not
     be had marks the build short (revisit.fault) and leaves out what it holds."""
     if not ON or not cache_dir or not (in_nz(south, west) or in_nz(north, east)):
         return []

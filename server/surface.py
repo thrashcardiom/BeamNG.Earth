@@ -141,6 +141,18 @@ def lawns(lat, lon):
     return out.reshape(lat.shape) if lat.ndim else out[0]
 
 
+MARSH_PATCH_M, MARSH_GRASS = 12.0, 0.94      # a marsh: grass with small muddy pools (patches of this size, this share grass)
+
+
+def marsh_grass(lat, lon):
+    """True where a New Zealand marsh is grass (the rest are its pools): lawns' noise, in smaller patches and a larger
+    share. A pure function of the world position."""
+    fast.require(564, "land-cover lawns")
+    lat, lon = np.broadcast_arrays(np.asarray(lat, np.float64), np.asarray(lon, np.float64))
+    out = fast._ef.landcover_lawns(lat.ravel(), lon.ravel(), (MARSH_PATCH_M, MARSH_GRASS, MARSH_GRASS))
+    return out.reshape(lat.shape) if lat.ndim else out[0]
+
+
 def classify(classes, u, square, lat=None, lon=None):
     """WorldCover materials, including lawns, dry grass, sandy shores and steep rock."""
     import climate
@@ -171,6 +183,10 @@ def classify(classes, u, square, lat=None, lon=None):
         bush = (out == FOREST) & nz
         if bush.any():
             out = np.where(bush, np.uint8(BUSH), out)
+        # (its marshes are green with small muddy pools, not bare mud: marsh_grass over the wetland)
+        marsh = nz & (classes == 90)
+        if marsh.any():
+            out = np.where(marsh & marsh_grass(lat, lon), np.uint8(GRASS), out)
     return out
 
 
@@ -1507,6 +1523,46 @@ def paint_natural(idx, lat, lon, land):
     # holds both, whichever side its middle lies; no other cell holds BUSH, so elsewhere nothing changes)
     mats["forest_all"] = (FOREST, BUSH)
     return natural.paint_ground(idx, lat, lon, land, mats, grid_affine_coef(lat, lon))
+
+
+# LINZ's polygons (linz.py) over the land cover's ground: the material painted, the materials it may cover
+LINZ_GROUND = (("swamp", GRASS, (MUD, DUSTY, LOOSE, DIRT, DRYGRASS)),
+               ("sand", SAND, (GRASS, DUSTY, LOOSE, MUD, LAWN, DIRT, DRYGRASS, CROP)))
+
+
+def paint_linz(idx, lat, lon, md):
+    """New Zealand's LINZ sand polygons (its dunes and beaches) painted as sand, and its swamp polygons as marsh (grass,
+    with the mud pools the lawns' noise leaves, as classify's wetland) on a block's material map idx over its lat / lon
+    grid. md: the map data (its cache folder). The land cover's forest, rock, snow and built-up ground are kept. idx
+    itself where there is no key, no polygon or the block is outside New Zealand."""
+    import linz
+    import natural
+    if not linz.ON or md is None:
+        return idx
+    la0, la1, lo0, lo1 = float(np.min(lat)), float(np.max(lat)), float(np.min(lon)), float(np.max(lon))
+    if not (linz.in_nz(la0, lo0) or linz.in_nz(la1, lo1)):
+        return idx
+    coef, g_lo0, g_la0 = grid_affine_coef(lat, lon)
+    out = np.ascontiguousarray(idx, np.uint8)
+    nothing_i, nothing_u = np.zeros(0, np.int64), np.zeros(0, np.uint8)
+    for layer, material, over in LINZ_GROUND:
+        rings = [r for r in linz.lines(getattr(md, "cache_dir", None), layer, la0, lo0, la1, lo1) if len(r) >= 4]
+        if not rings:
+            continue
+        n = len(rings)
+        allow = np.zeros((256, 256), np.uint8)
+        allow[material, list(over)] = 1
+        got, changed = natural.require().natural_ground_paint(
+            out, np.ascontiguousarray(coef, np.float64), float(g_lo0), float(g_la0),
+            np.ascontiguousarray(np.concatenate(rings), np.float64),
+            np.cumsum([0] + [len(r) for r in rings]).astype(np.int64), np.arange(n + 1, dtype=np.int64),
+            np.arange(n + 1, dtype=np.int64), np.arange(n, dtype=np.int64), np.full(n, material, np.uint8),
+            nothing_i, nothing_u, 0.0, 0.0, allow)
+        if changed:
+            if layer == "swamp":            # (the pools: where marsh_grass is not, the ground stays as it was)
+                got = np.where((got != out) & ~marsh_grass(lat, lon), out, got).astype(np.uint8)
+            out = got
+    return out
 
 
 def _paint(idx, lat, lon, feats_list, select, material):

@@ -325,6 +325,38 @@ def tile_parts(frame, tx, ty, md, ground, items):
                        (lambda rgb: looks[B.custom_look(B.LOOKS[B.SOFFIT_MAT][0], rgb)], wire))
 
 
+def in_polygons(cache_dir, layer, bounds, lon, lat):
+    """Per point (lon, lat arrays): inside a polygon of LINZ layer (linz.LAYERS: "swamp", "sand") that reaches the
+    cell with lon / lat bounds (lon0, lat0, lon1, lat1). All False without LINZ."""
+    lon, lat = np.asarray(lon, np.float64), np.asarray(lat, np.float64)
+    out = np.zeros(lon.shape, bool)
+    if not ON or not len(lon):
+        return out
+    from polygon import Path
+    lon0, lat0, lon1, lat1 = bounds
+    for ring in linz.lines(cache_dir, layer, lat0, lon0, lat1, lon1):
+        if len(ring) < 4:
+            continue
+        idx = np.flatnonzero((lon >= ring[:, 0].min()) & (lon <= ring[:, 0].max()) & (lat >= ring[:, 1].min())
+                             & (lat <= ring[:, 1].max()))
+        if len(idx):
+            out[idx] |= np.asarray(Path(ring).contains_points(np.column_stack([lon[idx], lat[idx]])), bool)
+    return out
+
+
+def near_points(cache_dir, layer, bounds, lon, lat, radius_m):
+    """Per point (lon, lat arrays): within radius_m of a point of LINZ layer ("swamp_points": a marsh's symbol)."""
+    lon, lat = np.asarray(lon, np.float64), np.asarray(lat, np.float64)
+    out = np.zeros(lon.shape, bool)
+    if not ON or not len(lon):
+        return out
+    lon0, lat0, lon1, lat1 = bounds
+    k = 111320.0 * float(dmath.cos(dmath.radians((lat0 + lat1) / 2)))
+    for pt in linz.lines(cache_dir, layer, lat0, lon0, lat1, lon1):
+        out |= dnp.hypot((lon - pt[0, 0]) * k, (lat - pt[0, 1]) * 111040.0) <= radius_m
+    return out
+
+
 def no_collision():
     """A collision mesh of nothing (one sliver far under the ground): the tile's drawn meshes then only render."""
     import buildings as B
