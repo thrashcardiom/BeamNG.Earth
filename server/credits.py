@@ -64,6 +64,7 @@ IMAGERY = {
 }
 IMAGERY.update({n: v[1] for n, v in __import__("imagery_regional").REGIONAL.items()})   # their own wording
 IMAGERY["bcortho"] = __import__("bcortho").ATTRIBUTION
+IMAGERY["nzortho"] = __import__("nzortho").ATTRIBUTION
 # (the project's own tile host, cdn.py: ESA WorldCover's Sentinel-2 composite, CC BY 4.0's required notice)
 IMAGERY["bngs2"] = "Contains modified Copernicus Sentinel data 2021 (ESA WorldCover Sentinel-2 composite, CC BY 4.0)"
 IMAGERY["bngaer"] = "BeamNG.Earth aerial packs: USDA NAIP (public domain) and open national orthophotos"
@@ -96,7 +97,7 @@ SHORT = {
     "img:de_bw": "LGL BW", "img:de_nds": "LGLN", "img:de_berlin": "Geoportal Berlin", "img:de_hessen": "HVBG Hessen",
     "img:japan": "GSI Japan", "img:hongkong": "LandsD Hong Kong",
     "img:au_nsw": "Spatial Services NSW", "img:au_tas": "theLIST Tasmania",
-    "img:ontario": "Ontario GEO", "img:bcortho": "LidarBC photos",
+    "img:ontario": "Ontario GEO", "img:bcortho": "LidarBC photos", "img:nzortho": "LINZ aerial photos",
     "img:bngs2": "ESA WorldCover Sentinel-2 2021 (Copernicus)",
     f"dem:{demmod.MAPTERHORN['name']}": "Mapterhorn", f"dem:{demmod.AWS['name']}": "AWS Terrain Tiles / Mapzen",
     f"dem:{polardem.SOURCE}": "Copernicus DEM (DLR, Airbus)",
@@ -120,6 +121,7 @@ FEATURES = {
     "roof:lod2-ch": "swisstopo (swissBUILDINGS3D)",
     "roof:lod2-ee": "Estonian Land and Spatial Development Board",
     "roof:lod2-wien": "Stadt Wien (data.wien.gv.at)",
+    "roof:lidar-nz": "LINZ and councils (lidar, aerial photos, building outlines)",
     "roof:3dbag": "3DBAG (tudelft3d, 3DGI)",
     "bld:bdtopo-fr": "IGN BD TOPO",
     "bld:nyc-3d": "NYC 3-D Building Model (OTI)",
@@ -171,6 +173,10 @@ LONG = {
                 "(CC BY 4.0), data changed",
     "roof:lod2-wien": "Roof shapes and heights in Vienna: Datenquelle: Stadt Wien - data.wien.gv.at (Generalisiertes "
                       "Dachmodell LOD2.1, CC BY 4.0), data changed",
+    "roof:lidar-nz": "Roof shapes, heights and colours in New Zealand: LiDAR 1m DSM and DEM, aerial photos and NZ Building "
+                     "Outlines, Toit\u016b Te Whenua Land Information New Zealand and the councils that commissioned the "
+                     "surveys (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/), measured from the surface models, "
+                     "data changed",
 }
 SHORT.update(FEATURES)
 GROUPS = [("img", "Imagery", "Far imagery"), ("dem", "Elevation", "Far elevation"), ("map", "Map", "Far map"),

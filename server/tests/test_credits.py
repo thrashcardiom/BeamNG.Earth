@@ -138,7 +138,7 @@ class WordingTest(unittest.TestCase):
     PROVIDERS = {"au_nsw", "au_tas", "austria", "bcortho", "bngaer", "bngs2", "ct2023", "czechia", "dc2025", "de_bayern",
                  "de_berlin", "de_bw", "de_hessen", "de_nds", "de_nrw", "delaware", "eox2016", "estonia", "flanders",
                  "france", "hongkong", "indiana", "it_bolzano", "it_pcn", "japan", "luxembourg", "ma2025", "md6in",
-                 "naip", "naipusda", "ncarolina", "netherlands", "newjersey", "newyork", "ohio", "ontario", "penn",
+                 "naip", "naipusda", "ncarolina", "netherlands", "newjersey", "newyork", "nzortho", "ohio", "ontario", "penn",
                  "poland", "pt_dgt2018", "pt_dgt2021", "spain", "swiss", "usgs", "vermont", "virginia"}
     # What each licence asks the credit to carry (~/bnge-aiops/handoffs/tq-provider-terms.md, 2026-12-14): the
     # modification note (CC BY 4.0 3(a)(1)(B), dl-de/by-2-0 clause 3, Hesse's HVGG section 18, GSI's processed note,
@@ -166,6 +166,7 @@ class WordingTest(unittest.TestCase):
         "au_nsw": ["Spatial Services NSW", "Creative Commons Attribution", "data changed"],
         "it_pcn": ["Geoportale Nazionale", "AGEA", "data changed"],
         "bcortho": ["LidarBC", "Province of British Columbia", "data changed"],
+        "nzortho": ["Land Information New Zealand", "LINZ", "CC BY 4.0", "data changed"],
     }
     # ... and what the credits must not claim (the wrong records, the licences we cannot back)
     FORBIDDEN = {
@@ -189,7 +190,7 @@ class WordingTest(unittest.TestCase):
         """Each imagery credit the settings page shows (hello.attribution: the chain's own wordings) is quoted word
         for word in a CREDITS.md row, which names its --imagery source."""
         text = (Path(__file__).resolve().parents[2] / "CREDITS.md").read_text()
-        for name in [*imagery_regional.REGIONAL, "bcortho"]:
+        for name in [*imagery_regional.REGIONAL, "bcortho", "nzortho"]:
             if name in imagery.DEFAULT_CHAIN:       # (BNE_BCORTHO=0 leaves bcortho out of the chain, not the docs)
                 self.assertIn(imagery.SOURCES[name].attribution, imagery.ATTRIBUTION, name)
             self.assertIn(f'"{credits.IMAGERY[name]}"', text, name)

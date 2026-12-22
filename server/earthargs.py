@@ -41,7 +41,7 @@ IMAGERY_SOURCES = (
     'dc2025', 'indiana', 'ohio', 'ncarolina', 'penn', 'virginia', 'newyork', 'newjersey', 'delaware', 'vermont',
     'swiss', 'france', 'pt_dgt2021', 'pt_dgt2018', 'spain', 'netherlands', 'luxembourg', 'austria',
     'it_bolzano', 'it_pcn', 'poland', 'czechia', 'estonia', 'flanders', 'de_bayern', 'de_nrw', 'de_bw',
-    'de_nds', 'de_berlin', 'de_hessen', 'japan', 'hongkong', 'au_nsw', 'au_tas', 'ontario', 'bcortho')
+    'de_nds', 'de_berlin', 'de_hessen', 'japan', 'hongkong', 'au_nsw', 'au_tas', 'ontario', 'bcortho', 'nzortho')
 IMAGERY_RETIRED = ("eox2023",)
 MAX_CAP_GB = 1e6            # cache.MAX_CAP_GB
 
