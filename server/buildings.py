@@ -5932,6 +5932,9 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
     or relation, a building's or a part's facade_color / roof_color where Overture's is empty."""
     year_idx = years.years() if years is not None else None
     col_idx = osmcolours.Index(colours.colours()) if colours is not None else None
+    gaps = roofs.gap_layer(frame, layers) if getattr(roofs, "gap_layer", None) else None
+    if gaps is not None:        # (New Zealand: the big buildings the map has no footprint for, measured roofs on LINZ's outlines)
+        layers = list(layers) + [gaps]
     # building id -> [(ring in the anchor frame, (own height, bottom), own attrs)]
     parts_of = _PartsOf(frame, part_layers, col_idx if col_idx is not None and col_idx.c is not None else None)
     nyc_idx = nyc.index() if nyc is not None else None

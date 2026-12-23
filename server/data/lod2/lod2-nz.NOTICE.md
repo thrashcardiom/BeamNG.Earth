@@ -14,3 +14,8 @@ Made from, all CC BY 4.0 and credited as "roof:lidar-nz" (server/credits.py):
 Changed data: the heights, shapes and colours are measured from those models and photos. Covered: all of New Zealand
 where a lidar survey exists (3.2 million outlines measured, 2,446,571 buildings kept, 402 shards); buildings with no
 survey under them are predicted as before.
+
+Beside it, `lod2-nz-outlines/` keeps the outlines (rings of coordinates) of the buildings of 100 m2 and over that have a
+record, around Waipukurau so far (`tools/build_lidar_roofs.py --outlines`). Where the map has no footprint for one, the
+server draws that outline as a building with its record's roof, height and colour. These are LINZ NZ Building Outlines
+(CC BY 4.0), the same credit as above.

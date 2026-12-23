@@ -58,6 +58,9 @@ SOURCES = (
     # New Zealand: roofs and heights measured from LINZ's 1 m lidar surface and terrain models (tools/build_lidar_roofs.py)
     Country("nz", "lod2-nz", (-47.5, 166.3, -34.3, 178.7), "roof:lidar-nz", "corrugated_iron"),
 )
+# The footprints of the big buildings the map may leave out (tools/build_lidar_roofs.py --outlines), the folder of each
+# country's records -> its outlines' folder. They ship with the app (BUNDLED) or sit in BNE_LOD2_DIR, never fetched.
+OUTLINES = {"lod2-nz": "lod2-nz-outlines"}
 BOX = SOURCES[0].box            # (Germany's: kept for callers that ask for it)
 # AdV roofType -> roof:shape. 5000 (mixed), 9999 (other) and an empty code say nothing about the shape: predicted.
 SHAPES = {1000: "flat", 2100: "skillion", 2200: "skillion", 3100: "gabled", 3200: "hipped", 3300: "half-hipped",
@@ -219,7 +222,41 @@ class Source:
         got = [(sh, st) for sh, st in got if sh]
         if not got:
             return None
-        return Records(frame, [sh for sh, _ in got], x0 - m, y0 - m, x1 + m, y1 + m, [st for _, st in got])
+        rec = Records(frame, [sh for sh, _ in got], x0 - m, y0 - m, x1 + m, y1 + m, [st for _, st in got])
+        rec.outlines = self.outlines(frame, s, w, n, e, x0 - m, y0 - m, x1 + m, y1 + m)
+        return rec
+
+    def outlines(self, frame, s, w, n, e, x0, y0, x1, y1):
+        """[(lon/lat (k, 2), east, north)] of the big outlines whose centre is in the box (anchor frame), from the shipped
+        or local outline shards of the countries over (s, w, n, e): none where a country has none."""
+        out = []
+        for c in SOURCES:
+            folder = OUTLINES.get(c.folder)
+            if folder is None:
+                continue
+            for x, y in tiles_over(s, w, n, e, c.box):
+                for ll in self.outline_shard(folder, x, y):
+                    ee, nn, _ = frame.geodetic_to_enu(ll[:, 1], ll[:, 0], 0.0)
+                    cx, cy = float(np.mean(ee)), float(np.mean(nn))
+                    if x0 <= cx < x1 and y0 <= cy < y1:
+                        out.append((ll, ee, nn))
+        return out
+
+    def outline_shard(self, folder, x, y):
+        """[lon/lat (k, 2)] of an outline shard: none without one (read once)."""
+        with self.lock:
+            got = self.shards.get(("outlines", folder, x, y))
+        if got is not None:
+            return got
+        path = os.path.join(self.local, folder, str(x), f"{y}.npz") if self.local else bundled_path(folder, x, y)
+        try:
+            with open(path, "rb") as fh:
+                got = decode_outlines(fh.read())
+        except (OSError, TypeError):        # (none shipped: no path)
+            got = []
+        with self.lock:
+            self.shards[("outlines", folder, x, y)] = got
+        return got
 
 
 def decode(body):
@@ -243,8 +280,66 @@ def decode(body):
         return {}
 
 
+def decode_outlines(body):
+    """[lon/lat (k, 2) float64, closed] of an outline shard's bytes ([] empty or unreadable)."""
+    if not body:
+        return []
+    try:
+        with np.load(io.BytesIO(body), allow_pickle=False) as z:
+            off, lat, lon = z["off"].astype(np.int64), z["lat"].astype(np.float64) / 1e6, z["lon"].astype(np.float64) / 1e6
+    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile) as e:
+        log.warning("lod2 outline shard unreadable: %s", e)
+        return []
+    out = []
+    for i, j in zip(off[:-1].tolist(), off[1:].tolist()):
+        if j - i >= 3:
+            out.append(np.vstack([np.stack([lon[i:j], lat[i:j]], 1), [lon[i], lat[i]]]))
+    return out
+
+
+COVERED_SHARE = 0.30            # an outline this much covered by the map's footprints is the map's building already
+SAMPLE_M = 2.0                  # the outline's inside is sampled at this spacing
+
+
+def uncovered(outlines, frame, layers):
+    """[lon/lat (k, 2)] of the outlines (Records.outlines) that the map's footprints (mapgeom.Features of buildings) cover
+    under COVERED_SHARE: the buildings the map leaves out, or draws somewhere else."""
+    import mapgeom
+    out = []
+    feats = [f for f in layers if f is not None and len(f.ids)]
+    # (a cell's Features have their boxes; any other layer, a test's stand-in, is looked at row by row)
+    boxes = [f.boxes(frame) if hasattr(f, "boxes") else None for f in feats]
+    for ll, ee, nn in outlines:
+        lo, hi = (float(ee.min()), float(nn.min())), (float(ee.max()), float(nn.max()))
+        gx, gy = np.meshgrid(np.arange(lo[0], hi[0], SAMPLE_M), np.arange(lo[1], hi[1], SAMPLE_M))
+        pts = np.stack([gx.ravel(), gy.ravel()], 1)
+        pts = pts[Path(np.stack([ee, nn], 1)).contains_points(pts)] if len(pts) else pts
+        if not len(pts):
+            pts = np.array([[float(ee.mean()), float(nn.mean())]])
+        hit = np.zeros(len(pts), bool)
+        for f, bb in zip(feats, boxes):
+            rows = range(len(f.ids)) if bb is None else np.flatnonzero(
+                (bb[:, 2] >= lo[0]) & (bb[:, 0] <= hi[0]) & (bb[:, 3] >= lo[1]) & (bb[:, 1] <= hi[1]))
+            for i in rows:
+                parts = f.parts(int(i))
+                if not parts or not parts[0]:
+                    continue
+                re_, rn_ = mapgeom.enu_xy(f, frame, np.asarray(parts[0][0], np.float64))
+                if len(re_) < 4:
+                    continue
+                todo = ~hit
+                if not todo.any():
+                    break
+                hit[todo] = Path(np.stack([re_, rn_], 1)).contains_points(pts[todo])
+        if hit.mean() < COVERED_SHARE:
+            out.append(ll)
+    return out
+
+
 class Records:
     """A tile's records in its frame, found by the footprint they stand in."""
+
+    outlines = ()           # the big outlines in the tile's box that the map may leave out (Source.outlines)
 
     def __init__(self, frame, shards, x0, y0, x1, y1, steels=None):
         e, n, code, height, roof, rgb, steel = [], [], [], [], [], [], []
@@ -267,6 +362,21 @@ class Records:
         for i, key in enumerate(zip((self.e // CELL_M).astype(np.int64).tolist(),
                                     (self.n // CELL_M).astype(np.int64).tolist())):
             self.grid.setdefault(key, []).append(i)
+
+    def gap_layer(self, frame, layers):
+        """A mapgeom.Features of the buildings the map leaves out (the outlines the layers' footprints cover under
+        COVERED_SHARE), to draw as buildings of their own with these records' roofs: None when there are none. The outline is
+        LINZ's, drawn from the photos: it stands on the roof. Ids are made from the first vertex, so a building's look is
+        the same on every visit."""
+        if not self.outlines:
+            return None
+        import mapgeom
+        rings = uncovered(self.outlines, frame, layers)
+        if not rings:
+            return None
+        named = sorted(("linz%d,%d" % (round(r[0][1] * 1e6), round(r[0][0] * 1e6)), r) for r in rings)
+        return mapgeom.build("buildings", np.array([k for k, _ in named]),
+                             [(mapgeom.POLYGON, [[np.ascontiguousarray(r, np.float64)]]) for _, r in named])
 
     def near(self, e, n):
         """Indices of the records in the cells of the box of a ring."""

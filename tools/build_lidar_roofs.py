@@ -13,6 +13,8 @@ roof's width gives the height of the roof itself. One record per building, in th
     python3 tools/build_lidar_roofs.py --region NAME:LAT,LON,KM [--region ...] --out DIR [--report DIR]
     python3 tools/build_lidar_roofs.py --bbox SOUTH,WEST,NORTH,EAST --out DIR
 
+    python3 tools/build_lidar_roofs.py --outlines --bbox SOUTH,WEST,NORTH,EAST --records DIR --out DIR
+
   --out DIR     <DIR>/lod2-nz/<x>/<y>.npz, z10 tiles like every LoD2 source; test it with BNE_LOD2_DIR=DIR
   --report DIR  records.csv (one row per outline: what was measured, or why not) and summary.json
 
@@ -31,6 +33,11 @@ Roof colour (on by default; --no-aerial): the colour of each roof is read from t
 lidar pixels (shadows and the sun's glare left out), one colour per building, kept in the shard as an optional `rgb`
 array. The server turns it into the roof's colour, and for pitched roofs into its material (terracotta stays clay tile,
 the rest is steel). A greenish roof that the lidar says is rough is a canopy, not a green roof: no colour.
+
+Outlines (--outlines): the footprints of the big buildings (OUTLINE_MIN_M2 and over) that have a measured record, kept as
+rings in `lod2-nz-outlines/<x>/<y>.npz` (z10 tiles by centroid) for the buildings the map leaves out: server/lod2roofs.py
+gives the ones no map footprint covers to the building pass, which draws them with the record's shape, height and colour.
+--records is the folder holding lod2-nz/ (the shards made above).
 
 Needs numpy and pillow (the server's venv) and pyproj and rasterio (a venv of its own: `pip install pyproj rasterio`;
 build time only, rasterio's GDAL reads the LERC and WebP files). Reads public data over HTTP; writes only under --out,
@@ -297,6 +304,106 @@ def write_shards(records, out, folder):
     return len(by)
 
 
+
+
+OUTLINE_FOLDER = "lod2-nz-outlines"                     # lod2roofs.OUTLINES' folder
+OUTLINE_MIN_M2 = 100.0                                  # outlines smaller than this are sheds and garages: left to the map
+
+
+def outline_shard_bytes(rings):
+    """npz bytes of [[(lat, lon), ...]] (open rings): off (vertex offsets, n + 1), lat and lon (1e-6 degrees). Sorted by the
+    first vertex, so the same input gives the same bytes."""
+    rings = sorted(rings, key=lambda r: (r[0][0], r[0][1], len(r)))
+    off = np.cumsum([0] + [len(r) for r in rings]).astype(np.int32)
+    pts = np.array([p for r in rings for p in r], np.float64)
+    buf = io.BytesIO()
+    np.savez_compressed(buf, off=off, lat=np.round(pts[:, 0] * 1e6).astype(np.int32),
+                        lon=np.round(pts[:, 1] * 1e6).astype(np.int32))
+    return buf.getvalue()
+
+
+def ring_area(ring):
+    """Area of a closed ring [(x, y)] in m2 (the shoelace sum)."""
+    a = np.asarray(ring, np.float64)
+    return abs(float(np.dot(a[:-1, 0], a[1:, 1]) - np.dot(a[1:, 0], a[:-1, 1]))) / 2.0
+
+
+def inside(ring, x, y):
+    """bool per point (x, y): inside the closed ring (k, 2) (even-odd crossings)."""
+    px, py = ring[:, 0], ring[:, 1]
+    hit = np.zeros(len(x), bool)
+    for i in range(len(ring) - 1):
+        x0, y0, x1, y1 = px[i], py[i], px[i + 1], py[i + 1]
+        if y0 == y1:
+            continue
+        cross = ((y0 > y) != (y1 > y)) & (x < (x1 - x0) * (y - y0) / (y1 - y0) + x0)
+        hit ^= cross
+    return hit
+
+
+def record_points(records_dir, south, west, north, east):
+    """(lat, lon) arrays of the measured records of <records_dir>/lod2-nz/ in a box (the z10 shards over it)."""
+    lats, lons = [], []
+    x0, y1 = tile_of(south, west)
+    x1, y0 = tile_of(north, east)
+    for x in range(x0, x1 + 1):
+        for y in range(y0, y1 + 1):
+            path = os.path.join(records_dir, FOLDER, str(x), f"{y}.npz")
+            if os.path.exists(path):
+                with np.load(path) as z:
+                    lats.append(z["lat"] / 1e6)
+                    lons.append(z["lon"] / 1e6)
+    if not lats:
+        return np.zeros(0), np.zeros(0)
+    return np.concatenate(lats), np.concatenate(lons)
+
+
+def outline_rings(boxes, records_dir, log=print):
+    """[[(lat, lon), ...]] of the outlines of the NZTM boxes [(name, xmin, ymin, xmax, ymax)] that are at least OUTLINE_MIN_M2
+    and hold a measured record (one with none has no height or shape to draw it with)."""
+    from pyproj import Transformer
+    back = Transformer.from_crs("EPSG:2193", "EPSG:4326", always_xy=True)
+    out = []
+    for name, x0, y0, x1, y1 in boxes:
+        outlines = linz_outlines((x0, y0, x1, y1), log=log)
+        big = {k: r for k, r in outlines.items() if len(r) >= 4 and ring_area(r) >= OUTLINE_MIN_M2}
+        lons, lats = back.transform([x0, x1], [y0, y1])
+        rl, ro = record_points(records_dir, min(lats), min(lons), max(lats), max(lons))
+        fwd = Transformer.from_crs("EPSG:4326", "EPSG:2193", always_xy=True)
+        re_, rn = fwd.transform(ro, rl)
+        re_, rn = np.asarray(re_), np.asarray(rn)
+        kept = 0
+        for r in big.values():
+            a = np.asarray(r, np.float64)
+            near = (re_ >= a[:, 0].min()) & (re_ <= a[:, 0].max()) & (rn >= a[:, 1].min()) & (rn <= a[:, 1].max())
+            if not near.any() or not inside(a, re_[near], rn[near]).any():
+                continue
+            lo, la = back.transform(a[:-1, 0], a[:-1, 1])
+            out.append([(float(y), float(x)) for x, y in zip(lo, la)])
+            kept += 1
+        log(f"{name}: {len(outlines)} outlines, {len(big)} of {OUTLINE_MIN_M2:g} m2 and over, {kept} with a measured record")
+    return out
+
+
+def write_outline_shards(rings, out):
+    """rings -> <out>/OUTLINE_FOLDER/<x>/<y>.npz by the z10 tile of each ring's first vertex; the number of files. A shard
+    already there is kept where it has the same ring (so two boxes that meet do not double their outlines)."""
+    by = {}
+    for r in rings:
+        by.setdefault(tile_of(*r[0]), []).append(r)
+    for (x, y), rows in by.items():
+        d = os.path.join(out, OUTLINE_FOLDER, str(x))
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, f"{y}.npz")
+        if os.path.exists(path):
+            with np.load(path) as z:
+                have = [[(float(a) / 1e6, float(b) / 1e6) for a, b in zip(z["lat"][i:j], z["lon"][i:j])]
+                        for i, j in zip(z["off"][:-1], z["off"][1:])]
+            seen = {tuple(round(v * 1e6) for v in r[0]) + (len(r),) for r in rows}
+            rows += [r for r in have if tuple(round(v * 1e6) for v in r[0]) + (len(r),) not in seen]
+        with open(path, "wb") as fh:
+            fh.write(outline_shard_bytes(rows))
+    return len(by)
 
 
 # ---------------------------------------------------------------------------------------------- data sources (New Zealand)
@@ -831,6 +938,8 @@ def main(argv=None):
     ap.add_argument("--jobs", type=int, default=6, help="--nz: chunks built at once")
     ap.add_argument("--stage", help="--nz: where the chunks are kept until merged (default <out>/_stage)")
     ap.add_argument("--only", action="append", metavar="X,Y", help="--nz: just this z10 tile (repeat for more)")
+    ap.add_argument("--outlines", action="store_true", help="the big outlines to add to the map, not the roofs")
+    ap.add_argument("--records", help="--outlines: the folder holding lod2-nz/ (default --out)")
     ap.add_argument("--out", required=True, help="shard folder root (BNE_LOD2_DIR for a local test)")
     ap.add_argument("--report", help="folder for records.csv and summary.json (not with --nz)")
     ap.add_argument("--no-aerial", action="store_true", help="no roof colours from the aerial photos")
@@ -850,6 +959,11 @@ def main(argv=None):
         boxes.append(nztm_box(f"box{i + 1}", *(float(v) for v in spec.split(","))))
     if not boxes:
         ap.error("give --region, --bbox or --nz")
+    if a.outlines:
+        rings = outline_rings(boxes, a.records or a.out)
+        n = write_outline_shards(rings, a.out) if rings else 0
+        print(f"{len(rings)} outlines in {n} shard(s) under {os.path.join(a.out, OUTLINE_FOLDER)}")
+        return 0
     records, rows = build(boxes, cache_dir=a.cache, aerial=not a.no_aerial)
     n = write_shards(records, a.out, FOLDER) if records else 0
     s = summarize(rows)

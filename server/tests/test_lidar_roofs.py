@@ -343,3 +343,83 @@ class DataSourceTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GapTest(unittest.TestCase):
+    """The big LINZ outlines the map has no footprint for are drawn as buildings of their own, with their measured roofs."""
+    LAT, LON = -41.2810, 174.7759
+
+    def setUp(self):
+        import tempfile
+        import geodesy
+        self.frame = geodesy.EnuFrame(self.LAT, self.LON)
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+
+    def ring(self, x, y, w=12.0, d=12.0):
+        """lon/lat (k, 2) of a closed box at (x, y) metres from the frame's origin."""
+        e = np.array([x, x + w, x + w, x, x])
+        n = np.array([y, y, y + d, y + d, y])
+        la, lo, _ = self.frame.enu_to_geodetic(e, n, 0.0)
+        return np.stack([lo, la], 1)
+
+    def source(self, outlines, records):
+        br.write_shards([(*self.frame.enu_to_geodetic(x + 6, y + 6, 0.0)[:2], 3100, 8.7, 3.7) for x, y in records],
+                        self.dir.name, "lod2-nz")
+        if outlines:
+            br.write_outline_shards([[(la, lo) for lo, la in r[:-1]] for r in outlines], self.dir.name)
+        return lr.Source(None, None, local=self.dir.name).tile(self.frame, -200, -200, 200, 200)
+
+    def test_an_outline_shard_round_trips_closed_and_the_same_bytes(self):
+        rings = [[(-41.2800, 174.7700), (-41.2800, 174.7701), (-41.2801, 174.7701)],
+                 [(-41.2700, 174.7600), (-41.2700, 174.7601), (-41.2701, 174.7601), (-41.2701, 174.7600)]]
+        a = br.outline_shard_bytes(rings)
+        self.assertEqual(a, br.outline_shard_bytes(rings[::-1]))
+        got = lr.decode_outlines(a)
+        self.assertEqual(len(got), 2)
+        for g in got:
+            self.assertTrue(np.array_equal(g[0], g[-1]))
+        self.assertEqual(lr.decode_outlines(b""), [])
+        self.assertEqual(lr.decode_outlines(b"junk"), [])
+
+    def test_the_tool_keeps_big_outlines_and_measures_in_metres(self):
+        self.assertAlmostEqual(br.ring_area([(0, 0), (10, 0), (10, 12), (0, 12), (0, 0)]), 120.0)
+        ring = np.array([(0, 0), (10, 0), (10, 12), (0, 12), (0, 0)], float)
+        self.assertEqual(br.inside(ring, np.array([5.0, 11.0, -1.0]), np.array([6.0, 6.0, 6.0])).tolist(), [True, False, False])
+
+    def test_only_an_outline_the_map_does_not_cover_is_a_gap(self):
+        import test_buildings
+        rec = self.source([self.ring(0, 0), self.ring(60, 0)], [(0, 0), (60, 0)])
+        self.assertEqual(len(rec.outlines), 2)
+        mapped = test_buildings.Feats(["a"], [self.ring(1, 1)], **{"class": ["house"], "height": [6.0], "roof_shape": ["flat"]})
+        gap = rec.gap_layer(self.frame, [mapped])
+        self.assertEqual(len(gap), 1)
+        cx, _ = gap.outer_centres(self.frame)
+        self.assertAlmostEqual(float(cx[0]), 66.0, delta=0.5)
+        self.assertIsNone(rec.gap_layer(self.frame, [test_buildings.Feats(
+            ["a", "b"], [self.ring(0, 0), self.ring(60, 0)], **{"class": ["house"] * 2, "height": [6.0] * 2,
+                                                                  "roof_shape": ["flat"] * 2})]))
+
+    def test_a_map_building_a_little_off_still_covers_its_outline(self):
+        import test_buildings
+        rec = self.source([self.ring(0, 0)], [(0, 0)])
+        mapped = test_buildings.Feats(["a"], [self.ring(4, 3)], **{"class": ["house"], "height": [6.0], "roof_shape": ["flat"]})
+        self.assertIsNone(rec.gap_layer(self.frame, [mapped]))
+
+    def test_the_building_pass_draws_the_gap_with_the_measured_roof(self):
+        import test_buildings
+        import buildings as bld
+        rec = self.source([self.ring(0, 0), self.ring(60, 0)], [(0, 0), (60, 0)])
+        mapped = test_buildings.Feats(["a"], [self.ring(1, 1)], **{"class": ["house"], "height": [6.0], "roof_shape": ["flat"]})
+        flat = lambda la, lo: np.zeros(np.shape(la))        # noqa: E731
+        out = bld.tile_buildings(self.frame, -100, -100, 100, 100, [mapped], flat, roofs=rec)
+        self.assertEqual(len(out), 2)
+        rec.outlines = ()               # (no outline shard: only the map's building)
+        plain = bld.tile_buildings(self.frame, -100, -100, 100, 100, [mapped], flat, roofs=rec)
+        self.assertEqual(len(plain), 1)
+        self.assertEqual(sorted(str(s.roof) for s, _a, _b in out), ["flat", "gabled"])      # (the map's own flat roof wins; the gap takes the measured one)
+
+    def test_no_outline_shard_is_no_gap(self):
+        rec = self.source([], [(0, 0)])
+        self.assertEqual(list(rec.outlines), [])
+        self.assertIsNone(rec.gap_layer(self.frame, []))
